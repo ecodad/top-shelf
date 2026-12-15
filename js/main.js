@@ -1,4 +1,5 @@
 import { World } from './physics.js';
+import { forecast, trajectory } from './beach.js';
 import { DRINKS, PROPS, BOX, buildSprites, buildPropSprites, loadArtOverrides } from './drinks.js';
 import { STAGES, COMING_SOON, COIN, rng } from './stages.js';
 import { Sound } from './audio.js';
@@ -12,6 +13,10 @@ const DANGER_SECONDS = 3;
 const FONT = '"Avenir Next", "Nunito", "Segoe UI", system-ui, sans-serif';
 const INK = '#1b1f45';
 const SAVE_KEY = 'topshelf.v1';
+// Only local previews accept shortcuts that bypass normal progression.
+const localPreview = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+const previewOptions = new URLSearchParams(localPreview ? location.search : '');
+const practice = STAGES.findIndex(s => s.id === previewOptions.get('practice'));
 
 const $ = (s) => document.querySelector(s);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -34,10 +39,12 @@ const propSprites = buildPropSprites(3);
 
 function loadSave() {
   const base = { coins: 0, music: true, sfx: true, cleared: {}, progress: {} };
+  if (practice >= 0) return base;
   try { return Object.assign(base, JSON.parse(localStorage.getItem(SAVE_KEY) || '{}')); }
   catch { return base; }
 }
 function persist() {
+  if (practice >= 0) return;
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch { /* private mode */ }
 }
 const save = loadSave();
@@ -60,11 +67,12 @@ let bg = null;
 
 const stage = () => STAGES[G.stage];
 const targetTier = () => (G.orders[G.orderIdx] ? G.orders[G.orderIdx].tier : 99);
-const unlocked = () => Math.min(stage().levels.length - 1, save.progress[stage().id] || 0);
+const unlocked = () => practice === G.stage ? stage().levels.length - 1 :
+  Math.min(stage().levels.length - 1, save.progress[stage().id] || 0);
 // Adding ?unlock to the address opens every stage, for trying things out.
-const UNLOCK_ALL = new URLSearchParams(location.search).has('unlock');
+const UNLOCK_ALL = previewOptions.has('unlock');
 // A stage opens once the last level of the stage before it has been cleared.
-const stageOpen = (i) => i === 0 || UNLOCK_ALL || (save.cleared[STAGES[i - 1].id] || 0) > 0;
+const stageOpen = (i) => i === 0 || i === practice || UNLOCK_ALL || (save.cleared[STAGES[i - 1].id] || 0) > 0;
 
 // ---------- layout and projection ----------
 
@@ -141,14 +149,14 @@ function rr(c, x, y, w, h, r) {
   c.closePath();
 }
 
-// Backdrop and table never change during a stage, so they are painted once per resize.
+// Repaint when the viewport, table or beach lighting changes.
 function paintStatic() {
   bg = document.createElement('canvas');
   bg.width = canvas.width;
   bg.height = canvas.height;
   const c = bg.getContext('2d');
   c.scale(V.dpr, V.dpr);
-  stage().paintBackdrop(c, V);
+  stage().paintBackdrop(c, V, G.level);
   const img = stage().backdropImg;
   if (img) {
     // Cover the game column, anchored to the top so the skyline stays behind the order rail.
@@ -295,7 +303,7 @@ function deal() {
 
 function setStage(i) {
   G.stage = clamp(i, 0, STAGES.length - 1);
-  G.level = unlocked();
+  G.level = G.stage === practice ? 0 : unlocked();
   T.FAIL = stage().levels[G.level].fail ?? 92;
   paintStatic();
   refreshTitle();
@@ -312,11 +320,16 @@ function startLevel(n = G.level) {
   save.stage = G.stage;
   G.shakes = lv.shakes ?? 3;
   const fail = lv.fail ?? 92;
-  if (fail !== T.FAIL) { T.FAIL = fail; paintStatic(); }
+  if (fail !== T.FAIL || lv.wind) { T.FAIL = fail; paintStatic(); }
+  G.waveBonus = false;
   G.shakeCd = 0; G.shakeFx = 0; G.dangerHold = 0; G.serveGate = 0;
   G.world = new World(T.W, T.L, PHYS);
   G.world.zoneY = T.FAIL;
   G.world.onMerge = onMerge;
+  G.world.onWave = b => {
+    const p = proj(b.x, b.y);
+    G.fx.push({ kind: 'splash', x: p.x, y: p.y, t: 0, dur: 0.65 });
+  };
   G.world.onImpact = (speed, a, b) => {
     if (speed <= 30) return;
     if (a.fixed || (b && b.fixed)) sound.knock(speed / 230);
@@ -330,7 +343,7 @@ function startLevel(n = G.level) {
   G.orderIdx = 0; G.shownIdx = 0;
   G.danger = 0; G.launches = 0; G.stageCoins = 0;
   G.fx = []; G.tAnim = null; G.clearAt = 0;
-  G.banner = { text: `LEVEL ${G.level + 1}`, sub: lv.note || `${lv.orders.length} orders to fill`, t: 0, dur: 1.7 };
+  G.banner = { text: lv.name || `LEVEL ${G.level + 1}`, sub: lv.note || `${lv.orders.length} orders to fill`, t: 0, dur: lv.wind ? 2.5 : 1.7 };
   G.held = null; G.queued = false; G.cooldown = 0.3; G.aimX = 50;
   G.next = deal();
   G.mode = 'play';
@@ -365,14 +378,19 @@ function syncShake() {
   sb.disabled = G.shakes <= 0;
 }
 
+function shotSpec() {
+  const lv = stage().levels[G.level];
+  return {
+    tier: G.held.tier, x: heldX(), y: T.LAUNCH, r: DRINKS[G.held.tier].r,
+    vx: 0, vy: -PHYS.speed, sliding: true, born: -9,
+    ...(lv.wind ? forecast(lv,G.launches) : {}),
+  };
+}
+
 function launch() {
   if (G.mode !== 'play') return;
   if (!G.held) { G.queued = true; return; }
-  const d = DRINKS[G.held.tier];
-  G.world.add({
-    tier: G.held.tier, x: clamp(G.aimX, d.r, T.W - d.r), y: T.LAUNCH,
-    vx: 0, vy: -PHYS.speed, r: d.r, sliding: true, born: -9,
-  });
+  G.world.add(shotSpec());
   G.held = null;
   G.queued = false;
   G.cooldown = 0.42;
@@ -391,6 +409,9 @@ function onMerge(a, b) {
   const x = (a.x * ma + b.x * mb) / (ma + mb), y = (a.y * ma + b.y * mb) / (ma + mb);
   const p = proj(x, y);
   const tier = a.tier + 1;
+  if ((a.surfed || b.surfed) && !G.waveBonus && G.mode === 'play') {
+    G.waveBonus = true;
+  }
   sound.merge(tier);
   G.fx.push({ kind: 'ring', x: p.x, y: p.y, t: 0, dur: 0.4, r: a.r * V.ppu * p.s * 2.4 });
   sparkle(p.x, p.y, 8 + tier * 2);
@@ -415,6 +436,8 @@ function onMerge(a, b) {
 function deliver(tier, x, y) {
   const idx = G.orderIdx, order = G.orders[idx];
   order.jackpot = !!order.high && !order.missed;
+  order.wave = G.waveBonus;
+  G.waveBonus = false;
   G.orderIdx++;
   G.highLeft = G.orders[G.orderIdx] ? G.orders[G.orderIdx].high : 0;
   // A bigger drink dealt earlier may now match the new order; swap it for a regular one.
@@ -433,7 +456,7 @@ function deliver(tier, x, y) {
 }
 
 function payout(order, idx) {
-  const pay = order.jackpot ? order.coins * 3 : order.coins;
+  const pay = order.coins * (order.jackpot ? 3 : order.wave ? 2 : 1);
   save.coins += pay;
   G.stageCoins += pay;
   persist();
@@ -448,7 +471,7 @@ function payout(order, idx) {
     });
     if (i % 3 === 0) sound.coin(0.45 + i * 0.06);
   }
-  G.banner = { text: order.jackpot ? 'JACKPOT!' : 'ORDER UP!', sub: `${DRINKS[order.tier].name}  +${pay}`, t: 0, dur: order.jackpot ? 2.1 : 1.6 };
+  G.banner = { text: order.jackpot ? 'JACKPOT!' : order.wave ? 'WAVE 2×!' : 'ORDER UP!', sub: `${DRINKS[order.tier].name}  +${pay}`, t: 0, dur: order.jackpot ? 2.1 : 1.6 };
   G.tAnim = { t: 0, old: idx };
   G.shownIdx = idx + 1;
   if (idx + 1 >= G.orders.length) G.clearAt = G.time + 1.7;
@@ -488,7 +511,7 @@ function toTitle() {
   G.world = null;
   G.fx = [];
   G.banner = null;
-  G.level = unlocked();
+  if (practice !== G.stage) G.level = unlocked();
   refreshTitle();
   show('#title');
 }
@@ -496,7 +519,7 @@ function toTitle() {
 function refreshTitle() {
   const st = stage(), open = stageOpen(G.stage), prev = STAGES[G.stage - 1];
   $('#titleCoins').textContent = save.coins.toLocaleString();
-  $('#stageK').textContent = `STAGE ${G.stage + 1} OF ${STAGES.length}`;
+  $('#stageK').textContent = practice >= 0 ? 'PRACTICE · PROGRESS NOT SAVED' : `STAGE ${G.stage + 1} OF ${STAGES.length}`;
   $('#stageName').textContent = st.name;
   $('#stageBlurb').textContent = open
     ? `${st.blurb}. ${st.levels.length} levels, and the orders get bigger as you go.`
@@ -603,6 +626,28 @@ function drawFx() {
       ctx.fillStyle = f.col;
       ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 7); ctx.fill();
       ctx.globalAlpha = 1;
+    } else if (f.kind === 'splash') {
+      ctx.save();
+      ctx.translate(f.x, f.y);
+      ctx.scale(u, u);
+      ctx.globalAlpha = 1 - p * p;
+      ctx.strokeStyle = '#73fff4';
+      ctx.lineWidth = 4 * (1 - p);
+      const radius = 16 + 45 * easeOut(p);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, radius, radius * .31, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      for (let i = 0; i < 12; i++) {
+        const side = i % 2 ? 1 : -1;
+        const speed = 30 + (i * 17) % 43;
+        const height = 135 + (i * 31) % 105;
+        ctx.fillStyle = i % 3 ? '#41f4ef' : '#eaffff';
+        ctx.beginPath();
+        ctx.ellipse(side * (8 + speed * p), p * (235 * p - height),
+          2.4, 4.6, side * (.6 - p), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     } else if (f.kind === 'ring') {
       ctx.globalAlpha = 1 - p;
       ctx.strokeStyle = '#ffffff';
@@ -771,7 +816,8 @@ function drawTicket(r, order, o) {
     label(left > 0 ? `${left} slide${left === 1 ? '' : 's'} left` : 'Last chance!', 0, r.h - 31 * q, 11 * q, '#b02a00', 0, 800);
   } else label(DRINKS[order.tier].name, 0, r.h - 31 * q, 10.5 * q, '#3b2a1a', 0, 700);
 
-  const txt = String(gold ? order.coins * 3 : order.coins);
+  const wave = order.wave || (G.waveBonus && order === G.orders[G.orderIdx]);
+  const txt = String(order.coins * (gold ? 3 : wave ? 2 : 1));
   ctx.font = `800 ${15 * q}px ${FONT}`;
   const tw = ctx.measureText(txt).width, total = 16 * q + 4 * q + tw;
   drawCoin(-total / 2 + 8 * q, r.h - 15 * q, 8 * q);
@@ -849,9 +895,63 @@ function heldX() {
   return clamp(G.aimX, r, T.W - r);
 }
 
+function drawBreeze(lv) {
+  const { wind, left, gate } = forecast(lv,G.launches);
+  const u = V.u;
+  ctx.save();
+  if (gate) {
+    const p = proj(gate.x,gate.y), w = gate.width*V.ppu*p.s;
+    ctx.strokeStyle='#65fff1'; ctx.shadowColor='#00dfff'; ctx.shadowBlur=9*u;
+    ctx.lineWidth=4*u; ctx.beginPath();
+    for(let i=0;i<=60;i++) ctx.lineTo(p.x+w*(i/60-.5),p.y+4*u*Math.sin(i*Math.PI/10+G.time*4));
+    ctx.stroke(); ctx.shadowBlur=0;
+    label('WAVE · '+gate.left,p.x,p.y+16*u,11*u,'#acfff9',3*u,900);
+  }
+  let caught = false;
+  for(const b of G.world.bodies) if(b.surfed) {
+    caught = true;
+    const p=proj(b.x,b.y), r=b.r*p.s*V.ppu;
+    ctx.strokeStyle='#65fff1'; ctx.lineWidth=3*u; ctx.beginPath();
+    ctx.ellipse(p.x,p.y,r,r*.8,0,0,7);ctx.stroke();
+  }
+  ctx.translate(V.cx,V.farY-19*u); ctx.scale(u,u);
+  if (G.waveBonus || caught) {
+    ctx.fillStyle = G.waveBonus ? '#65fff1' : '#102346';
+    rr(ctx,-180,-13,169,26,13); ctx.fill();
+    label(G.waveBonus ? '2× NEXT ORDER' : 'Merge a ringed drink',
+      -95,0,G.waveBonus ? 15 : 13,G.waveBonus ? '#102346' : '#65fff1',0,900);
+    ctx.translate(98,0);
+  }
+  ctx.fillStyle='#102346';rr(ctx,-105,-13,185,26,13);ctx.fill();
+  ctx.save(); ctx.translate(-79,0); ctx.scale(Math.sign(wind),1);
+  ctx.fillStyle='#ff9169'; quad(ctx,[{x:-13,y:-8},{x:17,y:0},{x:-13,y:8}]);ctx.fill();
+  ctx.fillStyle='white';ctx.fillRect(-8,-5,4,10);ctx.restore();
+  const strength = Math.abs(wind)<40?'Light':Math.abs(wind)>60?'Strong':'Steady';
+  label(strength+(wind>0?' right':' left'),-20,0,13,'white',0,800);
+  if(left) for(let i=0;i<lv.every;i++){
+    ctx.fillStyle=i<left?'#61ffeb':'#526080';ctx.beginPath();ctx.arc(31+i*10,0,3.5,0,7);ctx.fill();
+  }
+  ctx.restore();
+}
+
 function drawAim() {
   if (!G.held) return;
   const u = V.u, r = DRINKS[G.held.tier].r, x = heldX();
+  if (stage().levels[G.level].wind) {
+    const path = trajectory(G.world,shotSpec());
+    ctx.save(); ctx.strokeStyle=G.aiming?'white':'#ffffffba';
+    ctx.lineWidth=2.8*u;ctx.lineCap='round';ctx.setLineDash([u,8*u]);ctx.beginPath();
+    const count=G.level>=3 ? Math.ceil(path.length*.8) : path.length;
+    for(const b of path.slice(0,count)) {
+      const p=proj(b.x,b.y);ctx.lineTo(p.x,p.y);
+    }
+    ctx.stroke();ctx.setLineDash([]);
+    if(count===path.length) {
+      const end=path.at(-1), p=proj(end.x,end.y), radius=r*V.ppu*p.s;
+      ctx.beginPath();ctx.ellipse(p.x,p.y,radius,radius*.8,0,0,7);ctx.stroke();
+    }
+    ctx.restore();return;
+  }
   let hitY = r;
   for (const b of G.world.bodies) {
     const dx = Math.abs(b.x - x), rr2 = b.r + r;
@@ -930,6 +1030,8 @@ function drawBanner() {
   ctx.scale(s, s);
   ctx.globalAlpha = clamp(s, 0, 1);
   ctx.font = `900 ${46 * u}px ${FONT}`;
+  const fit = Math.min(1, 325*u/ctx.measureText(b.text).width);
+  ctx.scale(fit,fit);
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
   ctx.strokeStyle = INK; ctx.lineWidth = 11 * u; ctx.strokeText(b.text, 0, 0);
   const g = ctx.createLinearGradient(0, -24 * u, 0, 24 * u);
@@ -937,7 +1039,7 @@ function drawBanner() {
   ctx.fillStyle = g; ctx.fillText(b.text, 0, 0);
   ctx.restore();
   ctx.globalAlpha = clamp(s, 0, 1);
-  label(b.sub, V.cx, y + 40 * u, 17 * u, '#ffffff', 5 * u, 800);
+  label(b.sub, V.cx, y + 40 * u, (b.sub.length>29 ? 14 : 17) * u, '#ffffff', 5 * u, 800);
   ctx.globalAlpha = 1;
 }
 
@@ -1041,6 +1143,8 @@ function render() {
   drawOrders();
   drawNextBox();
   drawFailLine();
+  const lv = stage().levels[G.level];
+  if (lv.wind) drawBreeze(lv);
   if (G.mode === 'play') drawAim();
   drawBodies();
   if (G.mode === 'play' || G.mode === 'paused') drawHeld();
@@ -1133,6 +1237,7 @@ window.addEventListener('orientationchange', () => setTimeout(layout, 200));
 // ---------- boot ----------
 
 if (save.stage > 0 && save.stage < STAGES.length && stageOpen(save.stage)) G.stage = save.stage;
+if (practice >= 0) G.stage = practice;
 $('#soon').textContent = `Coming soon: ${COMING_SOON.join(' · ')}`;
 $('#build').textContent = `Build: ${BUILD}`;
 if (!standalone && IOS) $('#a2hs').hidden = false;

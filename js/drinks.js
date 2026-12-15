@@ -519,6 +519,7 @@ const DRAW = {
 // Things that sit on the bar and never move. Drinks bounce off them.
 
 export const PROPS = {
+  sunscreen: { name: 'sunscreen', r: 6 },
   shaker: { name: 'cocktail shaker', r: 5.6 },
   lantern: { name: 'candle lantern', r: 6.2 },
   bucket: { name: 'ice bucket', r: 9.6 },
@@ -558,6 +559,14 @@ function shine(c, x, y0, y1, w = 6) {
 }
 
 const DRAW_PROP = {
+  sunscreen(c) {
+    solid(c, [[36,38,1],[36,68,1]], metal(c,64,136,['#0396aa','#90ffff','#05798e']));
+    solid(c, [[38,65],[66,90],[60,210,1]], metal(c,34,166,['#ff772b','#ffed70','#ff922e']));
+    shine(c,49,96,180);
+    c.fillStyle='#fffdea'; c.fillRect(60,110,80,64);
+    c.fillStyle='#107888'; c.font='bold 33px sans-serif'; c.textAlign='center';
+    c.fillText('SPF',100,137); c.fillText('50',100,169);
+  },
   shaker(c) {
     solid(c, [[64, 112, 1], [52, 218, 1]], metal(c, 36, 164, STEEL));
     solid(c, [[26, 66], [44, 74], [60, 92], [64, 112, 1]], metal(c, 36, 164, STEEL), { rim: '#dfe7f1' });

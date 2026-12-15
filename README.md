@@ -34,9 +34,15 @@ directly from disk will not load the scripts.
 - The one exception is the launch area behind the dashed line. It slopes gently back
   onto the bar, like a ball return, so a drink that bounces back toward you is not
   stranded there.
-- There are two stages so far, New York Nights and Las Vegas Strip, picked with the
+- Pick New York Nights, Las Vegas Strip or Santa Monica Beach Bar with the
   arrows on the launch screen. A stage opens when the last level of the one before it
-  is cleared. Adding `?unlock` to the address opens everything, for trying things out.
+  is cleared. The published game always uses normal progression and saved coins.
+  On localhost only, `?unlock` opens stage access and `?practice=santa` lets you play
+  any Santa Monica level without loading or writing your normal save.
+- In Santa Monica, aim against the wind. The dots beside the wind direction count
+  slides until the next change. From level 2, slide through the turquoise wave
+  to see a splash and a turquoise ring around the glass. Merge that glass to
+  earn **2× NEXT ORDER**. The ticket shows the doubled payout until served.
 - Each stage has its own backdrop, table, score, obstacles and one rule of its own.
   Las Vegas has a roulette wheel that spins and flings drinks sideways, and one gold
   High Roller ticket per level that pays triple if it is served within its allowance
@@ -58,6 +64,7 @@ directly from disk will not load the scripts.
 | `js/physics.js` | Circle physics for the drinks on the table |
 | `js/drinks.js` | The drink ladder and the vector art for each drink |
 | `js/stages.js` | Stage themes: orders, backdrop, table colours, song |
+| `js/beach.js` | Santa Monica levels, scenery, song, wind forecast and aiming path |
 | `js/audio.js` | Synthesised sound effects and music |
 | `js/build.js` | Build date and time shown on the launch screen; written by `tools/stamp.py` |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Home-screen install and offline support |
@@ -102,8 +109,10 @@ Repeat with 192 and 180 (`apple-touch-icon.png`).
 
 ## Status
 
-New York Nights and Las Vegas Strip are playable, five levels each. Three more stages,
-and something to spend coins on, are planned.
+New York, Las Vegas and Santa Monica each have five levels. Hawaii, New Orleans
+and coin purchases are planned.
+
+See the [level inventory and development plan](docs/STATUS_AND_PLAN.md).
 
 For testing, the page exposes `window.__topshelf`. `setStage(i)`, `startLevel(n)`, `launchAt(x)`,
 `shake()` and `tick(1/60)` let a script play whole levels instantly.

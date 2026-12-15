@@ -269,7 +269,11 @@ export class Sound {
     const mel = this._mel.get(i);
     if (mel) {
       const [m, len] = mel, f = hz(m), dur = Math.max(0.22, len * beat * 1.1);
-      if (song.lead === 'brass') {
+      if (song.lead === 'surf') {
+        for (const delay of [0, .105, .21]) {
+          this._tone(bus, 'sawtooth', f, t+delay, dur, .065/(1+delay*22), { attack:.004, lp:2100 });
+        }
+      } else if (song.lead === 'brass') {
         this._tone(bus, 'sawtooth', f, t, dur * 0.85, 0.085, { attack: 0.02, hold: dur * 0.4, lp: 2300 });
         this._tone(bus, 'triangle', f, t, dur * 0.85, 0.05, { attack: 0.02 });
         this._tone(bus, 'sawtooth', f * 1.004, t, dur * 0.85, 0.03, { attack: 0.03, lp: 1800 });
@@ -280,6 +284,10 @@ export class Sound {
       }
     }
     if (song.ambience === 'casino') this._casino(t);
+    if (song.lead === 'surf') {
+      this._noise(bus,t,beat,.018+.013*Math.sin(i*Math.PI/8),'bandpass',950);
+      if (i === 24 && Math.random()<.25) this._tone(bus,'sine',1350,t,.36,.014,{to:760,attack:.09});
+    }
   }
 
   // Casino floor in the background: slot chimes, coins in a tray, a far-off jackpot bell.

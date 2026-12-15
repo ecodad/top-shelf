@@ -1,6 +1,6 @@
 // Offline support. Network first, so a phone that is online always gets the latest
 // version; the cached copy is only used when there is no connection.
-const CACHE = 'topshelf-v5';
+const CACHE = 'topshelf-v6';
 const CORE = [
   './',
   'index.html',
@@ -10,6 +10,7 @@ const CORE = [
   'js/physics.js',
   'js/drinks.js',
   'js/stages.js',
+  'js/beach.js',
   'js/audio.js',
   'assets/art.json',
   'icons/icon-192.png',

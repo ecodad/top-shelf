@@ -9,6 +9,24 @@
 // - `gravity` is an optional pull toward the far end. It is 0 by default (a level bar).
 // - Only the launch area behind `zoneY` slopes, to hand stray drinks back to the bar.
 
+// The guide uses the same free flight and substeps as a real launch.
+export function advanceDrink(b, world, h) {
+  if (b.sliding && b.wind) b.vx += b.wind * h;
+  if (world.gravity) b.vy -= world.gravity * h;
+  if (b.y + b.r > world.zoneY) b.vy -= world.zonePull * h;
+  const speed = Math.hypot(b.vx, b.vy);
+  const remaining = Math.min(speed, world.maxSpeed) - world.friction * h;
+  if (remaining <= 0) { b.vx = b.vy = 0; b.sliding = false; return; }
+  b.vx *= remaining / speed;
+  b.vy *= remaining / speed;
+  b.x += b.vx * h;
+  b.y += b.vy * h;
+  if (b.sliding && b.gate && b.y <= b.gate.y) {
+    b.surfed = Math.abs(b.x - b.gate.x) <= b.gate.width / 2;
+    b.gate = null;
+  }
+}
+
 export class World {
   constructor(W, L, opt = {}) {
     this.W = W;
@@ -55,18 +73,12 @@ export class World {
 
   _sub(h) {
     const B = this.bodies, n = B.length, W = this.W, L = this.L;
-    const slow = this.friction * h;
 
     for (const b of B) {
       if (b.fixed) { b.vx = b.vy = 0; continue; }
-      if (this.gravity) b.vy -= this.gravity * h;
-      if (b.y + b.r > this.zoneY) b.vy -= this.zonePull * h;
-      let sp = Math.hypot(b.vx, b.vy);
-      if (sp > this.maxSpeed) { b.vx *= this.maxSpeed / sp; b.vy *= this.maxSpeed / sp; sp = this.maxSpeed; }
-      if (sp <= slow) { b.vx = b.vy = 0; b.sliding = false; }
-      else { const k = (sp - slow) / sp; b.vx *= k; b.vy *= k; }
-      b.x += b.vx * h;
-      b.y += b.vy * h;
+      const crossing = b.gate;
+      advanceDrink(b, this, h);
+      if (crossing && b.surfed) this.onWave?.(b);
     }
 
     const merges = [];
