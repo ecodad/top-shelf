@@ -103,7 +103,8 @@ export class World {
           const ia = a.fixed ? 0 : 1 / Math.pow(a.r, this.massPow), ib = b.fixed ? 0 : 1 / Math.pow(b.r, this.massPow);
           const vn = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
           if (vn < 0) {
-            const e = a.fixed || b.fixed ? this.restFixed : this.rest;
+            const bumper = a.lit || b.lit;
+            const e = bumper && vn < -25 ? 1.18 : a.fixed || b.fixed ? this.restFixed : this.rest;
             const jn = (-(1 + e) * vn) / (ia + ib);
             a.vx -= jn * ia * nx; a.vy -= jn * ia * ny;
             b.vx += jn * ib * nx; b.vy += jn * ib * ny;

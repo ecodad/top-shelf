@@ -1,5 +1,6 @@
 // Stage themes. Each stage supplies its orders, a backdrop painter, table colours and a song.
 import { beach } from './beach.js';
+import { hawaii } from './hawaii.js';
 
 function rng(seed) {
   let a = seed >>> 0;
@@ -264,10 +265,11 @@ export const STAGES = [
     },
   },
   beach,
+  hawaii,
 ];
 
 // Coins paid for serving each drink, by drink number.
 export const COIN = [10, 25, 50, 100, 200, 300, 500, 750, 1000, 1500];
 
-export const COMING_SOON = ['Hawaiian Tiki Bar', 'New Orleans Jazz Club'];
+export const COMING_SOON = ['New Orleans Jazz Club'];
 export { rng };

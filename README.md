@@ -34,11 +34,15 @@ directly from disk will not load the scripts.
 - The one exception is the launch area behind the dashed line. It slopes gently back
   onto the bar, like a ball return, so a drink that bounces back toward you is not
   stranded there.
-- Pick New York Nights, Las Vegas Strip or Santa Monica Beach Bar with the
+- Pick New York Nights, Las Vegas Strip, Santa Monica Beach Bar or Hawaiian Tiki Bar with the
   arrows on the launch screen. A stage opens when the last level of the one before it
   is cleared. The published game always uses normal progression and saved coins.
   On localhost only, `?unlock` opens stage access and `?practice=santa` lets you play
-  any Santa Monica level without loading or writing your normal save.
+  any Santa Monica level without loading or writing your normal save. Use
+  [Hawaii practice](http://127.0.0.1:8765/?practice=hawaii) for all five island levels.
+- In Hawaii, merge multiple times on one slide to fill the Island Fever flowers.
+  Glowing tikis bounce drinks harder and switch every three slides. The eruption
+  counter shows how many slides remain before the volcano pushes nearby drinks away.
 - In Santa Monica, aim against the wind. The dots beside the wind direction count
   slides until the next change. From level 2, slide through the turquoise wave
   to see a splash and a turquoise ring around the glass. Merge that glass to
@@ -50,7 +54,7 @@ directly from disk will not load the scripts.
 - Obstacles (in New York: a cocktail shaker, a candle lantern, an ice bucket) sit on the
   bar from level 2 on. They never move and drinks bounce off them, so they block lanes and
   take up room.
-- Shake (three per level) sends every drink off in a random direction, like a pool
+- Shake (three per level, four in Hawaii's finale) sends every drink off in a random direction, like a pool
   break. It is the way to free a glass stuck between two others.
 - If a drink is held past the dashed line by the drinks in front of it for three
   seconds, the bar is full and the level ends. Coins are kept, and you retry the same level.
@@ -65,7 +69,10 @@ directly from disk will not load the scripts.
 | `js/drinks.js` | The drink ladder and the vector art for each drink |
 | `js/stages.js` | Stage themes: orders, backdrop, table colours, song |
 | `js/beach.js` | Santa Monica levels, scenery, song, wind forecast and aiming path |
-| `js/audio.js` | Synthesised sound effects and music |
+| `js/hawaii.js` | Hawaii levels, scenery, music, props, eruption and bonus values |
+| `assets/props/hawaii.png` | Transparent sprite sheet for the coconut, tiki, volcano and torch |
+| `js/audio.js` | Web Audio music, sampled luau arrangements and sound effects |
+| `assets/audio/luau.mp3` | Hawaii instrument samples and surf, with [credits](assets/audio/CREDITS.md) |
 | `js/build.js` | Build date and time shown on the launch screen; written by `tools/stamp.py` |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Home-screen install and offline support |
 | `assets/art.json` | Lists the images in use: drinks, obstacles, stage backdrop |
@@ -109,7 +116,7 @@ Repeat with 192 and 180 (`apple-touch-icon.png`).
 
 ## Status
 
-New York, Las Vegas and Santa Monica each have five levels. Hawaii, New Orleans
+New York, Las Vegas, Santa Monica and Hawaii each have five levels. New Orleans
 and coin purchases are planned.
 
 See the [level inventory and development plan](docs/STATUS_AND_PLAN.md).

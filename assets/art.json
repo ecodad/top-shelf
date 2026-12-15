@@ -21,6 +21,9 @@
     "roulette": "props/roulette.png"
   },
   "stages": {
+    "hawaii": {
+      "sprites": "props/hawaii.png"
+    },
     "nyc": {
       "backdrop": "stages/nyc/backdrop.jpg"
     },

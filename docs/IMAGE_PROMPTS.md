@@ -236,6 +236,15 @@ buildings or recognisable landmarks.
 
 If it adds words or a famous sign, tell it: "Remove all lettering and any real landmark; keep only abstract neon shapes."
 
+## Hawaiian Tiki Bar
+
+Use the Mai Tai and brass lantern as references for lighting, outlines and
+the white sticker edge. The transparent sheet in `assets/props/hawaii.png` has
+two rows. The first holds an open coconut and a carved wooden tiki with dark
+eyes. The second holds a lava volcano and a lit woven bamboo torch.
+Keep the sprites separate. If the layout changes, update the source rectangles
+in `js/hawaii.js` and check eye and flame alignment at phone size.
+
 ## Turning the images on
 
 Put the PNGs in `assets/drinks/` and list them in `assets/art.json`:

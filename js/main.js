@@ -1,5 +1,6 @@
 import { World } from './physics.js';
 import { forecast, trajectory } from './beach.js';
+import { bamboo, islandProps, islandProp, islandHud, prepareTikis, erupt, tips, loadIslandArt } from './hawaii.js';
 import { DRINKS, PROPS, BOX, buildSprites, buildPropSprites, loadArtOverrides } from './drinks.js';
 import { STAGES, COMING_SOON, COIN, rng } from './stages.js';
 import { Sound } from './audio.js';
@@ -205,7 +206,9 @@ function paintTable(c) {
   quad(c, [a, b, cc, d]);
   c.clip();
   const R = rng(99);
-  if (st.felt) {
+  if (stage().island) {
+    bamboo(c,proj,u);
+  } else if (st.felt) {
     // card-table markings instead of wood grain
     c.lineWidth = 1.5 * u;
     for (const [k, alpha] of [[0, 0.22], [9, 0.12]]) {
@@ -320,7 +323,10 @@ function startLevel(n = G.level) {
   save.stage = G.stage;
   G.shakes = lv.shakes ?? 3;
   const fail = lv.fail ?? 92;
-  if (fail !== T.FAIL || lv.wind) { T.FAIL = fail; paintStatic(); }
+  if (fail !== T.FAIL || lv.wind || stage().island) { T.FAIL = fail; paintStatic(); }
+  G.chain = G.tikiShots = 0;
+  G.burstAt = -10;
+  G.countMerges = false;
   G.waveBonus = false;
   G.shakeCd = 0; G.shakeFx = 0; G.dangerHold = 0; G.serveGate = 0;
   G.world = new World(T.W, T.L, PHYS);
@@ -336,20 +342,24 @@ function startLevel(n = G.level) {
     else sound.clink(speed / 230, a.tier);
   };
   // Obstacles get unique negative drink numbers so they can never merge.
-  (lv.props || []).forEach((p, i) => G.world.add({
-    tier: -1 - i, kind: p.kind, x: p.x, y: p.y, r: PROPS[p.kind].r, fixed: true, born: -9,
-    flat: !!PROPS[p.kind].flat, fling: PROPS[p.kind].fling || 0, spinDir: p.spin || 1, angle: 0,
-  }));
+  (lv.props || []).forEach((p, i) => {
+    const prop = islandProps[p.kind] || PROPS[p.kind];
+    G.world.add({
+      tier: -1-i, kind: p.kind, x: p.x, y: p.y, r: prop.r, fixed: true, born: -9,
+      flat: !!prop.flat, fling: prop.fling || 0, spinDir: p.spin || 1, angle: 0,
+    });
+  });
+  if (stage().island) prepareTikis(G.world,0);
   G.orderIdx = 0; G.shownIdx = 0;
   G.danger = 0; G.launches = 0; G.stageCoins = 0;
   G.fx = []; G.tAnim = null; G.clearAt = 0;
-  G.banner = { text: lv.name || `LEVEL ${G.level + 1}`, sub: lv.note || `${lv.orders.length} orders to fill`, t: 0, dur: lv.wind ? 2.5 : 1.7 };
+  G.banner = { text: lv.name || `LEVEL ${G.level + 1}`, sub: lv.note || `${lv.orders.length} orders to fill`, t: 0, dur: lv.name ? 2.5 : 1.7 };
   G.held = null; G.queued = false; G.cooldown = 0.3; G.aimX = 50;
   G.next = deal();
   G.mode = 'play';
   show(null);
   syncShake();
-  sound.startMusic(stage().song);
+  sound.startMusic(stage().song, G.level);
 }
 
 // Give the whole bar a jolt: every drink scoots off in a random direction (leaning
@@ -358,6 +368,8 @@ function startLevel(n = G.level) {
 function shake() {
   if (G.mode !== 'play' || G.shakes <= 0 || G.shakeCd > 0 || !G.world.bodies.some((b) => !b.fixed)) return;
   G.shakes--;
+  G.chain = 0;
+  G.countMerges = false;
   G.shakeCd = 1.0;
   G.shakeFx = 0.45;
   G.dangerHold = 1.8;
@@ -390,6 +402,18 @@ function shotSpec() {
 function launch() {
   if (G.mode !== 'play') return;
   if (!G.held) { G.queued = true; return; }
+  const lv = stage().levels[G.level];
+  G.chain = 0;
+  G.countMerges = stage().island;
+  if (lv.period && (G.launches+2)%lv.period === 0) sound.drumRoll();
+  if (lv.period && (G.launches+1)%lv.period === 0) {
+    const peak = erupt(G.world);
+    const p = proj(peak.x,peak.y);
+    G.burstAt = G.time;
+    G.dangerHold = Math.max(G.dangerHold,1.2);
+    G.fx.push({kind:'ring',x:p.x,y:p.y,r:120*V.u,t:0,dur:.65});
+    sound.eruption();
+  }
   G.world.add(shotSpec());
   G.held = null;
   G.queued = false;
@@ -409,6 +433,17 @@ function onMerge(a, b) {
   const x = (a.x * ma + b.x * mb) / (ma + mb), y = (a.y * ma + b.y * mb) / (ma + mb);
   const p = proj(x, y);
   const tier = a.tier + 1;
+  if (G.countMerges && G.mode === 'play' && G.chain < 5) {
+    G.chain++;
+    // Pay only the increase, so the fifth merge brings the total to 1,000.
+    const extra = tips[G.chain] - tips[G.chain-1];
+    if (extra) {
+      save.coins += extra;
+      G.stageCoins += extra;
+      persist();
+      floater('Island Fever +'+extra, clamp(p.x,V.cx-110*V.u,V.cx+110*V.u),p.y+24*V.u,'#ffe45b');
+    }
+  }
   if ((a.surfed || b.surfed) && !G.waveBonus && G.mode === 'play') {
     G.waveBonus = true;
   }
@@ -521,9 +556,10 @@ function refreshTitle() {
   $('#titleCoins').textContent = save.coins.toLocaleString();
   $('#stageK').textContent = practice >= 0 ? 'PRACTICE · PROGRESS NOT SAVED' : `STAGE ${G.stage + 1} OF ${STAGES.length}`;
   $('#stageName').textContent = st.name;
-  $('#stageBlurb').textContent = open
-    ? `${st.blurb}. ${st.levels.length} levels, and the orders get bigger as you go.`
-    : `Locked. Clear level ${prev.levels.length} of ${prev.name} to open it.`;
+  const selected = st.levels[G.level];
+  if (!open) $('#stageBlurb').textContent = `Locked. Clear level ${prev.levels.length} of ${prev.name} to open it.`;
+  else if (st.island) $('#stageBlurb').textContent = `${selected.name} · ${selected.note}`;
+  else $('#stageBlurb').textContent = `${st.blurb}. ${st.levels.length} levels, and the orders get bigger as you go.`;
   $('#btnPrevStage').disabled = G.stage === 0;
   $('#btnNextStage').disabled = G.stage >= STAGES.length - 1;
   const box = $('#levels');
@@ -974,6 +1010,12 @@ function drawAim() {
 }
 
 function drawProp(b) {
+  if (islandProps[b.kind]) {
+    const p = proj(b.x,b.y), period = stage().levels[G.level].period;
+    islandProp(ctx,b,p,b.r*V.ppu*p.s,G.time,period ? period-G.launches%period : 0,
+      Math.max(0,1-(G.time-G.burstAt)/.75));
+    return;
+  }
   const p = proj(b.x, b.y), sp = propSprites[b.kind], k = (b.r * V.ppu * p.s) / BOX.fr;
   ctx.fillStyle = 'rgba(0,0,0,0.4)';
   ctx.beginPath(); ctx.ellipse(p.x, p.y + 27 * k, 66 * k, 19 * k, 0, 0, 7); ctx.fill();
@@ -1039,7 +1081,7 @@ function drawBanner() {
   ctx.fillStyle = g; ctx.fillText(b.text, 0, 0);
   ctx.restore();
   ctx.globalAlpha = clamp(s, 0, 1);
-  label(b.sub, V.cx, y + 40 * u, (b.sub.length>29 ? 14 : 17) * u, '#ffffff', 5 * u, 800);
+  label(b.sub, V.cx, y + 40 * u, (b.sub.length>35 ? 12 : b.sub.length>29 ? 14 : 17) * u, '#ffffff', 5 * u, 800);
   ctx.globalAlpha = 1;
 }
 
@@ -1081,6 +1123,10 @@ function update(dt) {
     if (!G.held) {
       G.cooldown -= dt;
       if (G.cooldown <= 0) {
+        if (stage().island) {
+          G.tikiShots = G.launches;
+          prepareTikis(G.world,G.tikiShots);
+        }
         G.held = { tier: G.next, born: G.time };
         G.next = deal();
         if (G.queued) launch();
@@ -1145,6 +1191,7 @@ function render() {
   drawFailLine();
   const lv = stage().levels[G.level];
   if (lv.wind) drawBreeze(lv);
+  if (stage().island) islandHud(ctx,V,G,lv,label);
   if (G.mode === 'play') drawAim();
   drawBodies();
   if (G.mode === 'play' || G.mode === 'paused') drawHeld();
@@ -1246,6 +1293,7 @@ layout();
 toTitle();
 requestAnimationFrame(frame);
 loadArtOverrides(sprites, propSprites).then((art) => {
+  if (art?.stages?.hawaii?.sprites) loadIslandArt('assets/'+art.stages.hawaii.sprites);
   for (const st of STAGES) {
     const file = art && art.stages && art.stages[st.id] && art.stages[st.id].backdrop;
     if (!file) continue;

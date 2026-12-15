@@ -1,6 +1,11 @@
-// All sound is synthesised with Web Audio: no audio files to load or license.
+// Web Audio effects and scores. Hawaii's sample credits are in assets/audio/.
 
 const hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
+// Consecutive two-second slots in luau.mp3, in MIDI note order per instrument.
+const voices = {
+  nylon: [0,60,65,69,74], slide: [4,60,65,69,74,77], bass: [9,40,45,50],
+  drum: [12,60], block: [13,60], sea: [14,60],
+};
 
 export class Sound {
   constructor() {
@@ -180,6 +185,12 @@ export class Sound {
     this._noise(this.sfxBus, t, 0.02, v * 0.5, 'bandpass', 1800, 1);
   }
 
+  eruption() {
+    if (!this.ready || !this.sfx) return;
+    this._tone(this.sfxBus,'sine',130,this.now,.65,.4,{to:32});
+    this._noise(this.sfxBus,this.now,.65,.3,'lowpass',650);
+  }
+
   rattle() {
     if (!this.ready || !this.sfx) return;
     const t = this.now;
@@ -199,8 +210,16 @@ export class Sound {
 
   // ---------- music ----------
 
-  startMusic(song) {
+  startMusic(song, level = 0) {
     if (!this.ctx) return;
+    this.islandLevel = level;
+    if (song.lead === 'island' && !this.bank && !this.loading) {
+      this.loading = fetch('assets/audio/luau.mp3')
+        .then(r => r.arrayBuffer())
+        .then(data => this.ctx.decodeAudioData(data))
+        .then(buffer => { this.bank = buffer; })
+        .catch(() => { this.loading = null; }); // Keep the plucked fallback available offline.
+    }
     if (this.song === song && this._timer) return;
     this.stopMusic();
     this.song = song;
@@ -232,9 +251,109 @@ export class Sound {
     }
   }
 
+  // Plucked nylon strings. Upper partials die away before the fundamental.
+  _pluck(note, t, length, volume) {
+    const f = hz(note);
+    for (const [partial, gain, decay] of [[1,1,1],[2,.44,.63],[3,.22,.38],[5,.09,.18]]) {
+      this._tone(this.musBus,'sine',f*partial,t,length*decay,volume*gain,
+        {attack:.004,hold:.015});
+    }
+  }
+
+  _sample(name, note, t, length, volume, bend = 0, bus = this.musBus) {
+    const [first,...roots] = voices[name];
+    const root = roots.reduce((a,b) => Math.abs(note-b)<Math.abs(note-a) ? b : a);
+    const rate = 2**((note-root)/12);
+    const duration = Math.min(length,1.92/rate);
+    const src = this.ctx.createBufferSource(), gain = this.ctx.createGain();
+    src.buffer = this.bank;
+    src.playbackRate.setValueAtTime(rate * 2**(-bend/12),t);
+    if (bend) src.playbackRate.exponentialRampToValueAtTime(rate,t+.12);
+    const attack = name === 'sea' ? .6 : bend ? .045 : .003;
+    const release = name === 'sea' ? .75 : Math.min(duration*.42,.22);
+    gain.gain.setValueAtTime(0,t);
+    gain.gain.linearRampToValueAtTime(volume,t+attack);
+    gain.gain.setValueAtTime(volume,t+duration-release);
+    gain.gain.linearRampToValueAtTime(0,t+duration);
+    src.connect(gain).connect(bus);
+    src.start(t,2*(first+roots.indexOf(root)));
+    src.stop(t+duration);
+  }
+
+  drumRoll() {
+    if (!this.ready || !this.sfx) return;
+    const now = this.now;
+    for (let n=0;n<6;n++) {
+      const t = now + n*.061;
+      if (this.bank) this._sample('drum',56+n%2*4,t,.11,.11+.04*n,0,this.sfxBus);
+      else this._tone(this.sfxBus,'sine',170,t,.1,.055+.02*n,{to:90});
+    }
+  }
+
+  _islandStep(i, t, beat, bar, e) {
+    if (!this.bank) return this._islandFallback(i,t,beat,bar,e);
+    const level = this.islandLevel, phrase = Math.floor(i/8);
+    if (e%4 === 0) {
+      this._sample('sea',52+phrase%3,t,2.4,.016+.005*Math.cos(i*Math.PI/16));
+      if (level || e === 0) this._sample('bass',bar.bass[e/4],t,beat*1.65,.225);
+    }
+    // Re-entrant tuning puts a high string first in the downstroke.
+    const [a,b,c,d] = bar.chord;
+    const strings = [c,a,b,d];
+    if (e===0 || e===3 || e===6 || (level>=3 && (e===2 || e===7))) {
+      const up = e%2;
+      if (up) strings.reverse();
+      strings.forEach((note,j) => {
+        const muted = e===2 || e===7;
+        const length = muted ? .12 : up ? .28 : .66;
+        const volume = muted ? .047 : up ? .074 : .098;
+        this._sample('nylon',note,t+j*(up ? .012 : .019),length,volume);
+      });
+    }
+    if (level>=1 && (e===2 || e===6)) this._sample('block',45,t,.16,.047);
+    if (level>=2 && (e===0 || e===5)) this._sample('drum',e ? 65 : 53,t,.33,e ? .11 : .16);
+    if (level===4 && (e===3 || (phrase%4===3 && e===7))) this._sample('drum',71,t,.19,.13);
+    if (level>=3 && e%2) this._noise(this.musBus,t,.11,.012,'highpass',6200);
+    const melody = this._mel.get(i);
+    if (!melody) return;
+    const [note, beats] = melody;
+    if (!level) this._sample('nylon',note,t,beat*beats,.20);
+    else {
+      const bend = beats>=1 && (e<=1 || e===3) ? 1.45 : 0;
+      this._sample('slide',note,t,beat*beats+.09,.185,bend);
+      this._sample('slide',note,t+.155,beat*beats,.037,bend);
+      if (level===4 && beats>=1) this._sample('nylon',note,t+.024,.42,.115);
+    }
+  }
+
+  _islandFallback(i, t, beat, bar, e) {
+    const bus = this.musBus;
+    if (e === 0 || e === 4) {
+      this._pluck(bar.bass[e/4],t,beat*2.6,e ? .102 : .145);
+    }
+    const phrase = Math.floor(i/8)%4;
+    if (e === 0 || e === 3 || (e === 6 && phrase !== 3)) {
+      const up = e === 3;
+      bar.chord.forEach((note,j) => {
+        this._pluck(note,t+(up ? 3-j : j)*.018,beat*(up ? .85 : 1.75),up ? .028 : .04);
+      });
+    }
+    if (e === 2 || e === 6) this._noise(bus,t,.13,.012,'highpass',5700);
+    if (e === 5 && phrase === 2) this._tone(bus,'sine',185,t,.19,.045,{to:120});
+    const melody = this._mel.get(i);
+    if (melody) {
+      const [note, beats] = melody;
+      const duration = (beats+.85)*beat;
+      this._pluck(note,t,duration,.115);
+      this._tone(bus,'sine',hz(note),t+.02,duration,.053,{attack:.07,hold:beats*beat*.45});
+      this._tone(bus,'sine',hz(note),t+.17,duration,.022,{attack:.035});
+    }
+  }
+
   _playStep(i, t, beat) {
     const song = this.song, bus = this.musBus;
     const bar = song.bars[Math.floor(i / 8)], e = i % 8;
+    if (song.lead === 'island') return this._islandStep(i,t,beat,bar,e);
 
     if (e % 2 === 0) {
       const f = hz(bar.bass[e / 2] - 12);
